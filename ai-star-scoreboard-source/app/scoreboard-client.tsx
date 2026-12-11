@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import AttachmentEditor, { type AttachmentEditorHandle } from "./record-attachments";
 import AccessAdminPanel from "./access-admin-panel";
 import TrainingSection from "./training-section";
 import { apiFetch } from "../lib/api-client";
@@ -171,11 +172,13 @@ export default function ScoreboardClient({
   isAdmin,
   signInPath,
   signOutPath,
+  enableAttachments = false,
 }: {
   user: UserInfo;
   isAdmin: boolean;
   signInPath: string;
   signOutPath: string;
+  enableAttachments?: boolean;
 }) {
   const [data, setData] = useState<DashboardPayload>({
     targets: fallbackTargets,
@@ -191,6 +194,8 @@ export default function ScoreboardClient({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<PerformanceRecord | null>(null);
   const [form, setForm] = useState<RecordInput>(emptyInput());
+  const attachmentEditor = useRef<AttachmentEditorHandle>(null);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [toast, setToast] = useState("");
@@ -232,7 +237,7 @@ export default function ScoreboardClient({
   useEffect(() => {
     if (!modalOpen && !historyEntity && !deletingRecord) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isSaving && !attachmentBusy) {
         setModalOpen(false);
         setHistoryEntity(null);
         if (!isDeleting) setDeletingRecord(null);
@@ -240,7 +245,7 @@ export default function ScoreboardClient({
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [modalOpen, historyEntity, deletingRecord, isDeleting]);
+  }, [modalOpen, historyEntity, deletingRecord, isDeleting, isSaving, attachmentBusy]);
 
   const visibleTargets = useMemo(
     () => data.targets.filter((target) => selectedYear === "all" || target.year === selectedYear),
@@ -353,6 +358,7 @@ export default function ScoreboardClient({
 
   async function saveRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSaving || attachmentBusy) return;
     setFormError("");
     setIsSaving(true);
     try {
@@ -361,8 +367,18 @@ export default function ScoreboardClient({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(editing ? { id: editing.id, ...form } : form),
       });
-      const payload = (await response.json()) as { error?: string };
+      const payload = (await response.json()) as { error?: string; record?: PerformanceRecord };
       if (!response.ok) throw new Error(payload.error || "저장하지 못했습니다.");
+      if (enableAttachments) {
+        if (!payload.record) throw new Error("저장된 성과를 확인하지 못했습니다. 목록을 새로고침해 주세요.");
+        // Keep the saved ID even if a later upload fails, so retry cannot create a duplicate record.
+        try { await attachmentEditor.current?.savePending(payload.record.id); }
+        catch (error) {
+          setEditing(payload.record);
+          await loadDashboard();
+          throw new Error(`성과 정보는 저장되었습니다. 남은 파일은 다시 저장해 주세요. ${error instanceof Error ? error.message : "첨부 업로드 실패"}`);
+        }
+      }
       setModalOpen(false);
       setEditing(null);
       setToast(editing ? "성과 정보와 변경 이력을 업데이트했습니다." : "새 성과를 등록했습니다.");
@@ -710,7 +726,7 @@ export default function ScoreboardClient({
                       <td><button className="record-title" type="button" onClick={() => openEdit(record)}>{record.title}</button>{record.project ? <small>{record.project}</small> : null}</td>
                       <td>{record.year}</td>
                       <td>{record.organization}</td>
-                      <td>{record.identifier ? <b className="identifier">{record.identifier}</b> : <span className="muted">미입력</span>}{record.url ? <a className="evidence-link" href={record.url} target="_blank" rel="noreferrer">증빙 보기 ↗</a> : null}</td>
+                      <td>{record.identifier ? <b className="identifier">{record.identifier}</b> : <span className="muted">미입력</span>}{enableAttachments ? <button type="button" className="attachment-record-button" onClick={() => openEdit(record)}>첨부파일 보기·추가</button> : null}{record.url ? <a className="evidence-link" href={record.url} target="_blank" rel="noreferrer">증빙 보기 ↗</a> : null}</td>
                       <td><b className="editor-name">{record.updatedByName}</b><small>{formatDateTime(record.updatedAt)}</small></td>
                       <td><div className="row-actions"><button type="button" onClick={() => void openHistory({ id: record.id, title: record.title, entityType: "performance" })}>이력</button><button className="danger-row-button" type="button" onClick={() => askDelete(record)}>삭제</button><button type="button" onClick={() => openEdit(record)}>수정</button></div></td>
                     </tr>
@@ -731,14 +747,14 @@ export default function ScoreboardClient({
       <footer><p>AI스타펠로우십지원(제주대학교, 학제연계형)</p><span>논문 세부 집계 기준 적용 2026.08.09</span></footer>
 
       {modalOpen ? (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setModalOpen(false); }}>
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (!isSaving && !attachmentBusy && event.currentTarget === event.target) setModalOpen(false); }}>
           <section className="modal" role="dialog" aria-modal="true" aria-labelledby="record-modal-title">
             <div className="modal-header">
               <div><span className="section-kicker">PERFORMANCE RECORD</span><h2 id="record-modal-title">{editing ? "성과 수정" : "새 성과 등록"}</h2><p>{isPaperMetric(form.metricType) ? (isCountedPaperMetric(form.metricType) ? "목표 반영 논문입니다. 공동사사 비율에 따라 인정 실적을 자동 환산합니다." : "기타 논문 보드에만 집계되며 목표 달성률에는 반영되지 않습니다.") : "입력한 성과는 해당 연차의 달성 실적 1건으로 반영됩니다."}</p></div>
-              <button className="close-button" type="button" aria-label="닫기" onClick={() => setModalOpen(false)}>×</button>
+              <button className="close-button" type="button" aria-label="닫기" disabled={isSaving || attachmentBusy} onClick={() => setModalOpen(false)}>×</button>
             </div>
             <form onSubmit={saveRecord}>
-              <div className="form-grid">
+              <fieldset className="record-fields" disabled={isSaving || attachmentBusy}><div className="form-grid">
                 <label className="field-wide metric-type-field"><span>성과 유형 · 논문 세부 분류 <b>*</b></span><select value={form.metricType} onChange={(event) => { const metricType = event.target.value as MetricType; setForm({ ...form, metricType, acknowledgementCount: isPaperMetric(metricType) ? form.acknowledgementCount : 1 }); }}>
                   {isLegacyPaperMetric(form.metricType) ? <option value={form.metricType} disabled>{metricLabels[form.metricType]}</option> : null}
                   <optgroup label="목표 지표 반영 논문">
@@ -772,8 +788,10 @@ export default function ScoreboardClient({
                 <label className="field-wide"><span>증빙 링크</span><input type="url" value={form.url} onChange={(event) => setForm({ ...form, url: event.target.value })} maxLength={500} placeholder="https://" /></label>
                 <label className="field-wide"><span>메모</span><textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} maxLength={2000} rows={3} placeholder="성과 확인에 필요한 설명이나 담당자 메모" /></label>
               </div>
+              </fieldset>
+              {enableAttachments ? <div className="record-attachment-area"><AttachmentEditor ref={attachmentEditor} recordId={editing?.id} disabled={isSaving} onBusy={setAttachmentBusy} /></div> : null}
               {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-              <div className="modal-footer"><span>저장 시 <b>{user?.displayName}</b> 님의 수정 이력이 남습니다.</span><div>{editing ? <button className="danger-button" type="button" onClick={() => askDelete(editing)}>성과 삭제</button> : null}<button className="secondary-button" type="button" onClick={() => setModalOpen(false)}>취소</button><button className="primary-button" type="submit" disabled={isSaving}>{isSaving ? "저장 중…" : editing ? "수정 내용 저장" : "성과 등록"}</button></div></div>
+              <div className="modal-footer"><span>저장 시 <b>{user?.displayName}</b> 님의 수정 이력이 남습니다.</span><div>{editing ? <button className="danger-button" type="button" disabled={isSaving || attachmentBusy} onClick={() => askDelete(editing)}>성과 삭제</button> : null}<button className="secondary-button" type="button" disabled={isSaving || attachmentBusy} onClick={() => setModalOpen(false)}>취소</button><button className="primary-button" type="submit" disabled={isSaving || attachmentBusy}>{isSaving ? "저장 중…" : editing ? "수정 내용 저장" : "성과 등록"}</button></div></div>
             </form>
           </section>
         </div>

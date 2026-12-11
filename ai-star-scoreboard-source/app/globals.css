@@ -2465,3 +2465,19 @@ footer p { margin: 0; }
 
 .paper-mobile-link { display: none; }
 @media (max-width: 1100px) { .paper-mobile-link { display:inline-flex; margin-right:12px; color:#087e78; font-size:13px; font-weight:700; } }
+
+/* Private performance evidence attachments */
+.record-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.record-attachment-area { padding: 0 28px 24px; }
+.attachment-editor { min-width: 0; padding: 16px; border: 1px solid #dce5e6; border-radius: 12px; background: #f6f9fa; }
+.attachment-editor p, .attachment-editor small { font-size: 12px; color: #526777; line-height: 1.7; }
+.attachment-editor input[type=file] { max-width: 100%; margin: 10px 0; font-size: 13px; }
+.attachment-list { list-style: none; padding: 0; margin: 8px 0; }
+.attachment-list li { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #dce5e6; }
+.attachment-list li > div { min-width: 0; overflow-wrap: anywhere; }
+.attachment-list small { display: block; }
+.attachment-list .text-button { flex-shrink: 0; }
+.attachment-download, .attachment-record-button { border: 0; background: none; color: #08796f; cursor: pointer; text-align: left; padding: 0; text-decoration: underline; overflow-wrap: anywhere; }
+.attachment-record-button { display: block; font-size: 12px; margin: 6px 0; }
+.attachment-editor .attachment-error { color: #ad3030; }
+@media(max-width: 600px) { .record-attachment-area { padding: 0 19px 18px; } }

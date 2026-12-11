@@ -124,6 +124,7 @@ function GitHubPagesApp() {
 
   return (
     <ScoreboardClient
+      enableAttachments
       user={session.user}
       isAdmin={session.isAdmin}
       signInPath={APP_URL}

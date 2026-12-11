@@ -61,3 +61,17 @@ node --experimental-strip-types --test tests/paper-metadata.test.mjs
 ```bash
 node --experimental-strip-types --test tests/paper-workbook.test.mjs
 ```
+
+## 성과 증빙 파일
+
+성과 등록·수정에서 PDF/JPG/PNG를 파일당 20MB, 성과당 10개까지 첨부합니다.
+`performance_evidence_attachments` 마이그레이션을 먼저 적용한 뒤 프런트엔드를 배포합니다.
+파일은 공개 GitHub 저장소가 아닌 Supabase의 비공개 `performance-evidence` 버킷에 저장됩니다.
+승인된 사용자만 활성 성과의 첨부를 조회·추가·내려받기·삭제할 수 있습니다.
+기존 성과와 동일한 공동 편집 권한을 사용하며 파일명·첨부자·시각과 감사 이력을 남깁니다.
+첨부 삭제는 즉시 반영되는 소프트 삭제입니다. 원본과 이력은 보존하고 다운로드는 차단합니다.
+업로드 실패 시 성과 정보와 성공한 파일은 유지하고, 실패한 파일만 재시도합니다.
+허용 확장자·크기는 프런트엔드와 서버에서 확인하며 파일 내용 서명은 클라이언트에서 검사합니다.
+클라이언트 서명 검사는 악성코드 검사를 대체하지 않습니다. 저장 공간은 Supabase 사용량에 포함됩니다.
+
+검증: `node --experimental-strip-types --test tests/attachment-rules.test.mjs`
