@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "./supabase-client";
+import { withCurrentDisplayNames } from "./display-names";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -261,6 +262,7 @@ function mapTarget(row: JsonRecord) {
 }
 
 function mapRecord(row: JsonRecord) {
+  row = withCurrentDisplayNames(row);
   return {
     id: row.id,
     metricType: row.metric_type,
@@ -284,6 +286,7 @@ function mapRecord(row: JsonRecord) {
 }
 
 function mapParticipant(row: JsonRecord) {
+  row = withCurrentDisplayNames(row);
   return {
     id: row.id,
     name: row.name,
@@ -306,6 +309,7 @@ function mapParticipant(row: JsonRecord) {
 }
 
 function mapAuditLog(row: JsonRecord) {
+  row = withCurrentDisplayNames(row);
   return {
     id: row.id,
     recordId: row.record_id,
@@ -320,6 +324,7 @@ function mapAuditLog(row: JsonRecord) {
 }
 
 function mapAccessRequest(row: JsonRecord) {
+  row = withCurrentDisplayNames(row);
   return {
     email: String(row.email ?? ""),
     displayName: String(row.display_name ?? "사용자"),

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { getSupabaseClient } from "../lib/supabase-client";
+import { withCurrentDisplayNames } from "../lib/display-names";
 import { isPaperMetric, type PerformanceRecord } from "../lib/scoreboard";
 import {
   makeBibtex,
@@ -93,7 +94,7 @@ async function allRows(table: string, includeArchived = false) {
       .order("id")
       .range(start, start + 499);
     if (error) throw error;
-    rows.push(...data);
+    rows.push(...data.map(withCurrentDisplayNames));
     if (data.length < 500) break;
   }
   return rows;
@@ -448,7 +449,7 @@ export default function PaperSharing({
         .order("id", { ascending: false })
         .limit(100);
       if (error) throw error;
-      setHistory({ paper: p, rows: data });
+      setHistory({ paper: p, rows: data.map(withCurrentDisplayNames) });
     } catch (e) {
       setError(errorMessage(e));
     }
