@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import AttachmentEditor, { type AttachmentEditorHandle } from "./record-attachments";
+import AttachmentEditor from "./record-attachments";
 import AccessAdminPanel from "./access-admin-panel";
 import TrainingSection from "./training-section";
 import { apiFetch } from "../lib/api-client";
@@ -194,8 +194,12 @@ export default function ScoreboardClient({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<PerformanceRecord | null>(null);
   const [form, setForm] = useState<RecordInput>(emptyInput());
-  const attachmentEditor = useRef<AttachmentEditorHandle>(null);
+  const recordForm = useRef<HTMLFormElement>(null);
+  const attachmentRecordId = useRef<string | null>(null);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
+  const [exportProgress, setExportProgress] = useState<{ percent: number; label: string } | null>(null);
+  const [exportError, setExportError] = useState("");
+  const exportBusy = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [toast, setToast] = useState("");
@@ -313,6 +317,7 @@ export default function ScoreboardClient({
     }
     setEditing(null);
     setForm(emptyInput(selectedYear === "all" ? 2026 : selectedYear));
+    attachmentRecordId.current = null;
     setFormError("");
     setModalOpen(true);
   }
@@ -323,6 +328,7 @@ export default function ScoreboardClient({
       return;
     }
     setEditing(record);
+    attachmentRecordId.current = record.id;
     setForm({
       metricType: record.metricType,
       acknowledgementCount: record.acknowledgementCount,
@@ -356,6 +362,24 @@ export default function ScoreboardClient({
     }
   }
 
+  async function ensureAttachmentRecord() {
+    if (attachmentRecordId.current) return attachmentRecordId.current;
+    if (!form.title.trim()) throw new Error("성과명을 먼저 입력해 주세요.");
+    const response = await apiFetch("/api/records", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(form),
+    });
+    const payload = (await response.json()) as { error?: string; record?: PerformanceRecord };
+    if (!response.ok || !payload.record) throw new Error(payload.error || "성과를 등록하지 못했습니다.");
+    // Keep the parent even when a file fails; retry never creates another performance record.
+    attachmentRecordId.current = payload.record.id;
+    setEditing(payload.record);
+    setToast("성과를 등록했습니다. 선택한 파일을 업로드합니다.");
+    void loadDashboard();
+    return payload.record.id;
+  }
+
   async function saveRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSaving || attachmentBusy) return;
@@ -369,16 +393,6 @@ export default function ScoreboardClient({
       });
       const payload = (await response.json()) as { error?: string; record?: PerformanceRecord };
       if (!response.ok) throw new Error(payload.error || "저장하지 못했습니다.");
-      if (enableAttachments) {
-        if (!payload.record) throw new Error("저장된 성과를 확인하지 못했습니다. 목록을 새로고침해 주세요.");
-        // Keep the saved ID even if a later upload fails, so retry cannot create a duplicate record.
-        try { await attachmentEditor.current?.savePending(payload.record.id); }
-        catch (error) {
-          setEditing(payload.record);
-          await loadDashboard();
-          throw new Error(`성과 정보는 저장되었습니다. 남은 파일은 다시 저장해 주세요. ${error instanceof Error ? error.message : "첨부 업로드 실패"}`);
-        }
-      }
       setModalOpen(false);
       setEditing(null);
       setToast(editing ? "성과 정보와 변경 이력을 업데이트했습니다." : "새 성과를 등록했습니다.");
@@ -420,8 +434,8 @@ export default function ScoreboardClient({
     }
   }
 
-  function exportCsv() {
-    const header = ["연차", "성과 유형", "성과 보드", "목표 스코어보드 반영", "공동사사 과제 수", "인정 실적(건)", "성과명", "수행기관", "프로젝트", "성과일", "식별번호", "증빙 링크", "최종 수정자", "최종 수정일"];
+  function recordsCsv() {
+    const header = ["연차", "성과 유형", "성과 보드", "목표 스코어보드 반영", "공동사사 과제 수", "인정 실적(건)", "성과명", "수행기관", "프로젝트", "성과일", "식별번호", "증빙 링크", "작성자", "작성자 이메일", "최종 수정자", "최종 수정일"];
     const rows = visibleRecords.map((record) => [
       record.year,
       metricLabels[record.metricType],
@@ -435,19 +449,43 @@ export default function ScoreboardClient({
       record.achievementDate,
       record.identifier,
       record.url,
+      record.createdByName,
+      record.createdByEmail,
       `${record.updatedByName} (${record.updatedByEmail})`,
       record.updatedAt,
     ]);
-    const csv = [header, ...rows]
-      .map((row) => row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(","))
+    return [header, ...rows]
+      .map((row) => row.map((value) => {
+        let text = String(value ?? "");
+        if (typeof value === "string" && /^[\s]*[=+@-]/.test(text)) text = `'${text}`;
+        return `"${text.replaceAll('"', '""')}"`;
+      }).join(","))
       .join("\n");
-    const blob = new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" });
+  }
+  function downloadExport(blob: Blob, name: string) {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `AI_Star_성과_${selectedYear === "all" ? "전체" : selectedYear}.csv`;
+    anchor.download = name;
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  function exportCsv() {
+    downloadExport(new Blob(["\ufeff", recordsCsv()], { type: "text/csv;charset=utf-8" }), `AI_Star_성과_${selectedYear === "all" ? "전체" : selectedYear}.csv`);
+  }
+  async function exportWithAttachments() {
+    if (exportBusy.current) return;
+    exportBusy.current = true;
+    setExportError(""); setExportProgress({ percent: 0, label: "내보내기 준비 중…" });
+    const records = [...visibleRecords], csv = recordsCsv();
+    const name = `AI_Star_성과_${selectedYear === "all" ? "전체" : selectedYear}_첨부포함.zip`;
+    try {
+      const { exportRecordEvidence } = await import("../lib/export-record-evidence");
+      const { blob, fileCount } = await exportRecordEvidence(records, csv, (percent, label) => setExportProgress({ percent, label }));
+      downloadExport(blob, name);
+      setToast(`성과 ${records.length}건과 첨부파일 ${fileCount}개를 ZIP으로 내려받았습니다.`);
+    } catch (error) { setExportError(error instanceof Error ? error.message : "첨부파일 내보내기에 실패했습니다."); }
+    finally { exportBusy.current = false; setExportProgress(null); }
   }
 
   const recentActivity = activityExpanded ? data.activity : data.activity.slice(0, 5);
@@ -704,8 +742,11 @@ export default function ScoreboardClient({
         <section className="panel records-panel" id="records">
           <div className="section-heading">
             <div><span className="section-kicker">PERFORMANCE RECORDS</span><h2>등록 성과</h2><p>세부 논문 등급과 목표 반영 여부, 특허·공개SW 증빙을 함께 관리합니다.</p></div>
-            <button type="button" className="secondary-button" onClick={exportCsv} disabled={!visibleRecords.length}>CSV 내보내기</button>
+            <div className="record-export-actions"><button type="button" className="secondary-button" onClick={exportCsv} disabled={!visibleRecords.length || Boolean(exportProgress)}>CSV 내보내기</button>{enableAttachments ? <button type="button" className="primary-button" onClick={() => void exportWithAttachments()} disabled={!visibleRecords.length || Boolean(exportProgress)}>CSV + 첨부파일 ZIP</button> : null}</div>
           </div>
+          {enableAttachments ? <p className="record-export-help">현재 조회 조건의 CSV와 첨부된 논문·증빙 파일을 함께 내려받습니다. 파일명: 작성자_제목 앞 15자. 첨부가 없는 성과는 CSV에 포함됩니다.</p> : null}
+          {exportProgress ? <div className="record-export-progress"><progress className="attachment-progress" max={100} value={exportProgress.percent} aria-label="CSV 및 첨부파일 내보내기 진행률" /><p role="status">{exportProgress.label}</p></div> : null}
+          {exportError ? <p className="record-export-error" role="alert">{exportError}</p> : null}
           <div className="record-toolbar">
             <label className="search-box"><span aria-hidden="true">⌕</span><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="성과명, DOI, 특허번호 검색" aria-label="성과 검색" /></label>
             <div className="filter-buttons">
@@ -753,7 +794,7 @@ export default function ScoreboardClient({
               <div><span className="section-kicker">PERFORMANCE RECORD</span><h2 id="record-modal-title">{editing ? "성과 수정" : "새 성과 등록"}</h2><p>{isPaperMetric(form.metricType) ? (isCountedPaperMetric(form.metricType) ? "목표 반영 논문입니다. 공동사사 비율에 따라 인정 실적을 자동 환산합니다." : "기타 논문 보드에만 집계되며 목표 달성률에는 반영되지 않습니다.") : "입력한 성과는 해당 연차의 달성 실적 1건으로 반영됩니다."}</p></div>
               <button className="close-button" type="button" aria-label="닫기" disabled={isSaving || attachmentBusy} onClick={() => setModalOpen(false)}>×</button>
             </div>
-            <form onSubmit={saveRecord}>
+            <form ref={recordForm} onSubmit={saveRecord}>
               <fieldset className="record-fields" disabled={isSaving || attachmentBusy}><div className="form-grid">
                 <label className="field-wide metric-type-field"><span>성과 유형 · 논문 세부 분류 <b>*</b></span><select value={form.metricType} onChange={(event) => { const metricType = event.target.value as MetricType; setForm({ ...form, metricType, acknowledgementCount: isPaperMetric(metricType) ? form.acknowledgementCount : 1 }); }}>
                   {isLegacyPaperMetric(form.metricType) ? <option value={form.metricType} disabled>{metricLabels[form.metricType]}</option> : null}
@@ -789,9 +830,9 @@ export default function ScoreboardClient({
                 <label className="field-wide"><span>메모</span><textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} maxLength={2000} rows={3} placeholder="성과 확인에 필요한 설명이나 담당자 메모" /></label>
               </div>
               </fieldset>
-              {enableAttachments ? <div className="record-attachment-area"><AttachmentEditor ref={attachmentEditor} recordId={editing?.id} disabled={isSaving} onBusy={setAttachmentBusy} /></div> : null}
+              {enableAttachments ? <div className="record-attachment-area"><AttachmentEditor recordId={editing?.id} disabled={isSaving} ensureRecord={ensureAttachmentRecord} beforeChoose={() => Boolean(editing || recordForm.current?.reportValidity())} onBusy={setAttachmentBusy} onChanged={() => { void loadDashboard(); }} /></div> : null}
               {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-              <div className="modal-footer"><span>저장 시 <b>{user?.displayName}</b> 님의 수정 이력이 남습니다.</span><div>{editing ? <button className="danger-button" type="button" disabled={isSaving || attachmentBusy} onClick={() => askDelete(editing)}>성과 삭제</button> : null}<button className="secondary-button" type="button" disabled={isSaving || attachmentBusy} onClick={() => setModalOpen(false)}>취소</button><button className="primary-button" type="submit" disabled={isSaving || attachmentBusy}>{isSaving ? "저장 중…" : editing ? "수정 내용 저장" : "성과 등록"}</button></div></div>
+              <div className="modal-footer"><span>저장 시 <b>{user?.displayName}</b> 님의 수정 이력이 남습니다.</span><div>{editing ? <button className="danger-button" type="button" disabled={isSaving || attachmentBusy} onClick={() => askDelete(editing)}>성과 삭제</button> : null}<button className="secondary-button" type="button" disabled={isSaving || attachmentBusy} onClick={() => setModalOpen(false)}>{editing ? "닫기" : "취소"}</button><button className="primary-button" type="submit" disabled={isSaving || attachmentBusy}>{isSaving ? "저장 중…" : editing ? "수정 내용 저장" : "성과 등록"}</button></div></div>
             </form>
           </section>
         </div>
