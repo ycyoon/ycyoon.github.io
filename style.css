@@ -169,6 +169,7 @@ h1, h2, h3 { line-height: 1.2; margin: 0; }
 .pub__authors { margin: 5px 0 0; color: var(--text-soft); font-size: .93rem; }
 .pub__authors strong { color: var(--text); }
 .pub__venue { margin: 3px 0 0; color: var(--text-soft); font-size: .92rem; }
+.pub__rank { display: inline-block; word-break: keep-all; font-size: .86rem; }
 .pub__tags { margin: 10px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
 .tag {
   font-size: .74rem; font-weight: 600; letter-spacing: .02em; padding: 3px 10px; border-radius: 6px;
